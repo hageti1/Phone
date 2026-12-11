@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>通話</title>
+<style>
+  body{margin:0;font-family:sans-serif;background:#111;color:#fff;text-align:center}
+  .box{padding:12px}
+  input[type=text]{font-size:22px;width:120px;text-align:center;padding:6px}
+  button{font-size:18px;padding:12px 18px;margin:6px;border:0;border-radius:10px}
+  .call{background:#2e7d32;color:#fff}
+  .wait{background:#1565c0;color:#fff}
+  .end{background:#c62828;color:#fff}
+  video{width:48%;background:#000;border-radius:8px;min-height:120px}
+  #status{margin:8px}
+</style>
+</head>
+<body>
+<div class="box">
+  <div>部屋番号:<input id="room" type="text" inputmode="numeric"></div>
+  <label><input id="useVideo" type="checkbox" checked> ビデオを使う</label><br>
+  <button class="wait" onclick="start('callee')">着信を待つ</button>
+  <button class="call" onclick="start('caller')">かける</button>
+  <button class="end" onclick="hangup()">切る</button>
+  <div id="status">未接続</div>
+</div>
+<video id="local" autoplay playsinline muted></video>
+<video id="remote" autoplay playsinline></video>
+
+<script>
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbxiaO3y6-_lmLuYDurVczYAVboWbex0tDQvErLQCGlZV88-pLDVZ5j2dYzmMwRT1FZyOg/exec';
+
+const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+let pc, stream, role, room, timer, busy = false, pending = [];
+const $ = id => document.getElementById(id);
+const other = () => (role === 'caller' ? 'callee' : 'caller');
+
+$('room').value = Math.floor(1000 + Math.random() * 9000);
+
+async function send(to, msg) {
+  await fetch(GAS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ room, to, msg })
+  });
+}
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    const r = await fetch(GAS_URL + '?room=' + encodeURIComponent(room) +
+      '&me=' + role + '&t=' + Date.now());
+    const list = await r.json();
+    for (const m of list) await handle(m);
+  } catch (e) {
+    console.log(e);
+  }
+  busy = false;
+}
+
+async function handle(m) {
+  if (m.sdp) {
+    await pc.setRemoteDescription(m.sdp);
+    if (m.sdp.type === 'offer') {
+      const ans = await pc.createAnswer();
+      await pc.setLocalDescription(ans);
+      await send('caller', { sdp: pc.localDescription });
+    }
+    for (const c of pending) await pc.addIceCandidate(c);
+    pending = [];
+  } else if (m.cand) {
+    if (pc.remoteDescription) await pc.addIceCandidate(m.cand);
+    else pending.push(m.cand);
+  }
+}
+
+async function start(r) {
+  if (pc) return;
+  role = r;
+  room = $('room').value.trim();
+  if (!room) return alert('部屋番号を入れてください');
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: $('useVideo').checked ? { facingMode: 'user' } : false
+    });
+  } catch (e) {
+    return alert('カメラ/マイクが使えません: ' + e.message);
+  }
+  $('local').srcObject = stream;
+  pc = new RTCPeerConnection(ICE);
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.ontrack = e => {
+    $('remote').srcObject = e.streams[0];
+    $('remote').play().catch(() => {});
+  };
+  pc.onicecandidate = e => {
+    if (e.candidate) send(other(), { cand: e.candidate });
+  };
+  pc.onconnectionstatechange = () => {
+    $('status').textContent = '状態: ' + pc.connectionState;
+  };
+  timer = setInterval(poll, 1500);
+  $('status').textContent = '相手を待っています…';
+  if (role === 'caller') {
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await send('callee', { sdp: pc.localDescription });
+  }
+}
+
+function hangup() {
+  clearInterval(timer);
+  if (pc) pc.close();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  pc = null; stream = null; pending = [];
+  $('local').srcObject = null;
+  $('remote').srcObject = null;
+  $('status').textContent = '未接続';
+  $('room').value = Math.floor(1000 + Math.random() * 9000);
+}
+</script>
+</body>
+</html>
