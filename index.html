@@ -1,126 +1,249 @@
 <!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
+<html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>通話</title>
 <style>
-  body{margin:0;font-family:sans-serif;background:#111;color:#fff;text-align:center}
-  .box{padding:12px}
-  input[type=text]{font-size:22px;width:120px;text-align:center;padding:6px}
-  button{font-size:18px;padding:12px 18px;margin:6px;border:0;border-radius:10px}
-  .call{background:#2e7d32;color:#fff}
-  .wait{background:#1565c0;color:#fff}
-  .end{background:#c62828;color:#fff}
-  video{width:48%;background:#000;border-radius:8px;min-height:120px}
-  #status{margin:8px}
-</style>
-</head>
+*{box-sizing:border-box}
+body{margin:0;font-family:sans-serif;background:#111;color:#fff}
+[hidden]{display:none!important}
+.p{padding:14px;max-width:520px;margin:auto}
+input{font-size:18px;padding:10px;margin:4px 0;width:100%;border-radius:8px;border:0}
+button{font-size:16px;padding:10px 14px;margin:4px;border:0;border-radius:10px;background:#2e7d32;color:#fff}
+.r{display:flex;justify-content:space-between;align-items:center;background:#222;border-radius:10px;padding:6px 10px;margin:4px 0}
+.x{background:#c62828}.g{background:#555}.y{background:#f9a825;color:#000}
+#IB{background:#f9a825;color:#000;padding:10px;text-align:center}
+#V{display:flex;flex-wrap:wrap;gap:6px;padding:6px}
+.t{position:relative;flex:1 1 45%;min-width:140px}
+.t video{width:100%;min-height:140px;max-height:38vh;background:#000;border-radius:10px;object-fit:cover}
+.t b{position:absolute;left:8px;bottom:6px;font-size:13px;background:#0008;padding:2px 6px;border-radius:6px}
+#LV{transform:scaleX(-1)}
+h3{margin:14px 0 4px}small{color:#aaa}
+</style></head>
 <body>
-<div class="box">
-  <div>部屋番号:<input id="room" type="text" inputmode="numeric"></div>
-  <label><input id="useVideo" type="checkbox" checked> ビデオを使う</label><br>
-  <button class="wait" onclick="start('callee')">着信を待つ</button>
-  <button class="call" onclick="start('caller')">かける</button>
-  <button class="end" onclick="hangup()">切る</button>
-  <div id="status">未接続</div>
+<div id="IB" hidden></div>
+
+<div id="A" class="p" hidden>
+  <h2>通話アプリ</h2>
+  <input id="uid" placeholder="ID(英数字3〜16文字)" autocapitalize="none" autocomplete="username">
+  <input id="nm" placeholder="表示名(新規登録のとき)">
+  <input id="pw" type="password" placeholder="パスワード(4文字以上)" autocomplete="current-password">
+  <button onclick="auth('login')">ログイン</button>
+  <button class="g" onclick="auth('reg')">新規登録</button>
+  <div id="ae" style="color:#f88"></div>
 </div>
-<video id="local" autoplay playsinline muted></video>
-<video id="remote" autoplay playsinline></video>
+
+<div id="H" class="p" hidden>
+  <div class="r"><b id="me"></b><button class="g" onclick="logout()">ログアウト</button></div>
+  <h3>友達を追加</h3>
+  <div style="display:flex"><input id="fid" placeholder="相手のID" autocapitalize="none"><button onclick="addF()">追加</button></div>
+  <small id="am"></small>
+  <h3>友達リクエスト</h3><div id="RQ"></div>
+  <h3>友達</h3><div id="FL"></div>
+  <h3>部屋番号で参加</h3>
+  <div style="display:flex"><input id="rc" placeholder="部屋番号" autocapitalize="none"><button onclick="joinC()">参加</button></div>
+</div>
+
+<div id="C" hidden>
+  <div id="V">
+    <div class="t"><video id="LV" autoplay playsinline muted></video><b>自分</b></div>
+  </div>
+  <div style="text-align:center">
+    <button onclick="tg('a',this)">🎤</button>
+    <button onclick="tg('v',this)">📷</button>
+    <button id="SB" class="y" onclick="snd()">🔊 音を出す</button>
+    <button class="x" onclick="hangup()">切る</button>
+    <div><small>部屋番号: <span id="RN"></span></small></div>
+  </div>
+  <div class="p"><h3>友達を呼ぶ</h3><div id="FL2"></div></div>
+</div>
 
 <script>
-const GAS_URL = 'https://script.google.com/macros/s/AKfycbxiaO3y6-_lmLuYDurVczYAVboWbex0tDQvErLQCGlZV88-pLDVZ5j2dYzmMwRT1FZyOg/exec';
-
+const G = 'https://script.google.com/macros/s/AKfycbxiaO3y6-_lmLuYDurVczYAVboWbex0tDQvErLQCGlZV88-pLDVZ5j2dYzmMwRT1FZyOg/exec';
 const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
-let pc, stream, role, room, timer, busy = false, pending = [];
 const $ = id => document.getElementById(id);
-const other = () => (role === 'caller' ? 'callee' : 'caller');
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let S = null, room = null, stream = null, peers = {}, names = {}, invs = [], n = 0, looping = false;
+try { S = JSON.parse(localStorage.getItem('s') || 'null'); } catch (e) {}
 
-$('room').value = Math.floor(1000 + Math.random() * 9000);
-
-async function send(to, msg) {
-  await fetch(GAS_URL, {
+async function api(a, d) {
+  const r = await fetch(G, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ room, to, msg })
+    body: JSON.stringify(Object.assign({ a: a, id: S && S.id, tok: S && S.tok }, d || {}))
   });
+  return r.json();
 }
+function show(x) { $('A').hidden = x != 'A'; $('H').hidden = x != 'H'; $('C').hidden = x != 'C'; }
 
-async function poll() {
-  if (busy) return;
-  busy = true;
+async function auth(a) {
+  const id = $('uid').value.trim().toLowerCase();
+  $('ae').textContent = '通信中…';
   try {
-    const r = await fetch(GAS_URL + '?room=' + encodeURIComponent(room) +
-      '&me=' + role + '&t=' + Date.now());
-    const list = await r.json();
-    for (const m of list) await handle(m);
-  } catch (e) {
-    console.log(e);
-  }
-  busy = false;
+    const r = await api(a, { id: id, name: $('nm').value, pw: $('pw').value });
+    if (r.e) { $('ae').textContent = r.e; return; }
+    S = { id: id, tok: r.tok, name: r.name };
+    try { localStorage.setItem('s', JSON.stringify(S)); } catch (e) {}
+    $('ae').textContent = '';
+    enter();
+  } catch (e) { $('ae').textContent = '通信に失敗しました'; }
+}
+function enter() {
+  show('H');
+  $('me').textContent = S.name + ' (@' + S.id + ')';
+  if (!looping) { looping = true; tick(); }
+}
+function logout() {
+  hangup();
+  try { localStorage.removeItem('s'); } catch (e) {}
+  S = null; looping = false; show('A');
 }
 
-async function handle(m) {
-  if (m.sdp) {
-    await pc.setRemoteDescription(m.sdp);
-    if (m.sdp.type === 'offer') {
-      const ans = await pc.createAnswer();
-      await pc.setLocalDescription(ans);
-      await send('caller', { sdp: pc.localDescription });
-    }
-    for (const c of pending) await pc.addIceCandidate(c);
-    pending = [];
-  } else if (m.cand) {
-    if (pc.remoteDescription) await pc.addIceCandidate(m.cand);
-    else pending.push(m.cand);
-  }
+async function addF() {
+  const r = await api('add', { fid: $('fid').value.trim() });
+  $('am').textContent = r.e || r.m;
+  if (!r.e) $('fid').value = '';
+}
+async function acc(f) { await api('acc', { fid: f }); n = 0; }
+
+function drawF(fr, rq) {
+  const h = fr.map(f => '<div class="r"><span>' + (f.on ? '🟢' : '⚪') + ' ' + esc(f.name) +
+    ' <small>@' + f.id + '</small></span><button onclick="callF(\'' + f.id + '\')">📞</button></div>').join('')
+    || '<small>まだ友達がいません</small>';
+  $('FL').innerHTML = h;
+  $('FL2').innerHTML = h;
+  $('RQ').innerHTML = rq.map(f => '<div class="r"><span>' + esc(f.name) + ' <small>@' + f.id +
+    '</small></span><button onclick="acc(\'' + f.id + '\')">承認</button></div>').join('')
+    || '<small>なし</small>';
 }
 
-async function start(r) {
-  if (pc) return;
-  role = r;
-  room = $('room').value.trim();
-  if (!room) return alert('部屋番号を入れてください');
+async function join(rc) {
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: $('useVideo').checked ? { facingMode: 'user' } : false
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: { facingMode: 'user' }
     });
   } catch (e) {
-    return alert('カメラ/マイクが使えません: ' + e.message);
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e2) { alert('マイクが使えません。Safariの設定で許可してください'); return false; }
   }
-  $('local').srcObject = stream;
-  pc = new RTCPeerConnection(ICE);
+  room = rc;
+  $('LV').srcObject = stream;
+  $('RN').textContent = rc;
+  $('SB').hidden = true;
+  show('C');
+  return true;
+}
+async function callF(fid) {
+  if (!room) { if (!await join(Math.random().toString(36).slice(2, 8))) return; }
+  await api('inv', { fid: fid, room: room });
+}
+async function joinC() {
+  const rc = $('rc').value.trim().toLowerCase();
+  if (/^[a-z0-9]{4,12}$/.test(rc)) join(rc); else alert('部屋番号は英数字4〜12文字です');
+}
+
+function showInv() {
+  const i = invs[0];
+  $('IB').hidden = !i;
+  if (i) $('IB').innerHTML = esc(i.name) + ' から着信 <button onclick="ans(1)">出る</button><button class="x" onclick="ans(0)">拒否</button>';
+}
+async function ans(ok) {
+  const i = invs.shift();
+  showInv();
+  if (ok) { if (room) hangup(); await join(i.room); }
+}
+
+function sig(to, m) { api('sig', { room: room, to: to, m: m }); }
+async function mkPeer(pid, offerer) {
+  const pc = new RTCPeerConnection(ICE), p = { pc: pc, pend: [] };
+  peers[pid] = p;
   stream.getTracks().forEach(t => pc.addTrack(t, stream));
-  pc.ontrack = e => {
-    $('remote').srcObject = e.streams[0];
-    $('remote').play().catch(() => {});
-  };
-  pc.onicecandidate = e => {
-    if (e.candidate) send(other(), { cand: e.candidate });
-  };
-  pc.onconnectionstatechange = () => {
-    $('status').textContent = '状態: ' + pc.connectionState;
-  };
-  timer = setInterval(poll, 1500);
-  $('status').textContent = '相手を待っています…';
-  if (role === 'caller') {
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await send('callee', { sdp: pc.localDescription });
+  pc.onicecandidate = e => { if (e.candidate) sig(pid, { c: e.candidate }); };
+  pc.ontrack = e => addVid(pid, e.streams[0]);
+  if (offerer) {
+    await pc.setLocalDescription(await pc.createOffer());
+    sig(pid, { s: pc.localDescription });
+  }
+  return p;
+}
+function addVid(pid, ms) {
+  let t = $('t' + pid);
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 't' + pid; t.className = 't';
+    t.innerHTML = '<video autoplay playsinline></video><b></b>';
+    t.querySelector('b').textContent = names[pid] || pid;
+    $('V').appendChild(t);
+  }
+  const v = t.querySelector('video');
+  v.srcObject = ms;
+  v.play().catch(() => { $('SB').hidden = false; });
+}
+function rm(pid) {
+  if (peers[pid]) { try { peers[pid].pc.close(); } catch (e) {} delete peers[pid]; }
+  const t = $('t' + pid);
+  if (t) t.remove();
+}
+async function onSig(x) {
+  const f = x.f, m = x.m;
+  const p = peers[f] || await mkPeer(f, false), pc = p.pc;
+  if (m.s) {
+    await pc.setRemoteDescription(m.s);
+    if (m.s.type == 'offer') {
+      await pc.setLocalDescription(await pc.createAnswer());
+      sig(f, { s: pc.localDescription });
+    }
+    for (const c of p.pend) await pc.addIceCandidate(c);
+    p.pend = [];
+  } else if (m.c) {
+    if (pc.remoteDescription) await pc.addIceCandidate(m.c); else p.pend.push(m.c);
   }
 }
 
-function hangup() {
-  clearInterval(timer);
-  if (pc) pc.close();
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  pc = null; stream = null; pending = [];
-  $('local').srcObject = null;
-  $('remote').srcObject = null;
-  $('status').textContent = '未接続';
-  $('room').value = Math.floor(1000 + Math.random() * 9000);
+function snd() {
+  document.querySelectorAll('#V video').forEach(v => { if (v.id != 'LV') { v.muted = false; v.play().catch(() => {}); } });
+  $('SB').hidden = true;
 }
+function tg(k, b) {
+  if (!stream) return;
+  const t = (k == 'a' ? stream.getAudioTracks() : stream.getVideoTracks())[0];
+  if (!t) return;
+  t.enabled = !t.enabled;
+  b.style.opacity = t.enabled ? 1 : 0.4;
+}
+function hangup() {
+  if (!room) return;
+  const r = room;
+  Object.keys(peers).forEach(rm);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; room = null;
+  $('LV').srcObject = null;
+  api('leave', { room: r });
+  if (S) show('H');
+}
+
+async function tick() {
+  if (!S) { looping = false; return; }
+  try {
+    const r = await api('poll', { room: room, full: n++ % 3 == 0 });
+    if (r.e == 'auth') { logout(); return; }
+    if (!r.e) {
+      if (r.fr) drawF(r.fr, r.rq);
+      if (r.inv) { invs = invs.concat(r.inv); showInv(); }
+      if (room && r.mem) {
+        const ids = r.mem.map(m => m.id);
+        for (const m of r.mem) {
+          names[m.id] = m.name;
+          if (m.id != S.id && !peers[m.id] && S.id < m.id) await mkPeer(m.id, true);
+        }
+        Object.keys(peers).forEach(k => { if (ids.indexOf(k) < 0) rm(k); });
+        for (const x of (r.msgs || [])) await onSig(x);
+      }
+    }
+  } catch (e) { console.log(e); }
+  setTimeout(tick, 1500);
+}
+
+if (S) enter(); else show('A');
 </script>
-</body>
-</html>
+</body></html>
